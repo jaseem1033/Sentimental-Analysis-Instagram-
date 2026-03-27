@@ -2,6 +2,7 @@ import requests
 from django.core.management.base import BaseCommand
 from accounts.models import Child, Comment
 from accounts.utils import classify_comment
+from accounts.email_service import send_toxic_comment_alert_if_needed
 from django.conf import settings
 
 
@@ -71,7 +72,7 @@ class Command(BaseCommand):
                     sentiment = classify_comment(text)
 
                     # Save to DB (✅ include child here)
-                    Comment.objects.create(
+                    new_comment = Comment.objects.create(
                         child=child,
                         comment_id=comment_id,
                         post_id=media_id,
@@ -80,9 +81,20 @@ class Command(BaseCommand):
                         sentiment=sentiment,
                     )
 
+                    if sentiment == "toxic":
+                        send_toxic_comment_alert_if_needed(new_comment)
+
                     self.stdout.write(
                         f"Saved Comment ID: {comment_id} | Sentiment: {sentiment} | Text: {text}"
                     )
+
+            pending_toxic_comments = Comment.objects.filter(
+                child=child,
+                sentiment="toxic",
+                email_alert_sent=False,
+            ).select_related("child", "child__parent")
+            for toxic_comment in pending_toxic_comments:
+                send_toxic_comment_alert_if_needed(toxic_comment)
 
             self.stdout.write(f"Finished fetching and analyzing comments for child {child.id}")
 

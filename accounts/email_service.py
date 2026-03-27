@@ -1,5 +1,4 @@
 from django.core.mail import send_mail
-from django.template.loader import render_to_string
 from django.conf import settings
 from django.contrib.auth.models import User
 from .models import Comment, Child
@@ -115,6 +114,30 @@ def send_toxic_comment_alert(comment: Comment, child: Child, parent: User):
     except Exception as e:
         logger.error(f"Failed to send toxic comment alert: {str(e)}")
         return False
+
+
+def send_toxic_comment_alert_if_needed(comment: Comment):
+    """
+    Send a toxic comment alert once per comment.
+    """
+    if comment.sentiment != "toxic" or comment.email_alert_sent:
+        return False
+
+    parent = comment.child.parent
+    if not parent.email:
+        logger.warning(
+            "Skipping toxic comment alert for comment %s because parent %s has no email",
+            comment.id,
+            parent.id,
+        )
+        return False
+
+    was_sent = send_toxic_comment_alert(comment, comment.child, parent)
+    if was_sent:
+        comment.email_alert_sent = True
+        comment.save(update_fields=["email_alert_sent"])
+
+    return was_sent
 
 def send_toxic_comment_summary(parent: User, toxic_comments: list):
     """

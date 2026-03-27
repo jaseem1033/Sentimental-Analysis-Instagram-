@@ -1,7 +1,7 @@
 import requests
 from .models import Child, Comment
-from django.utils.dateparse import parse_datetime
 from .utils import classify_comment
+from .email_service import send_toxic_comment_alert_if_needed
 
 def fetch_comments_for_child(child: Child):
     """
@@ -52,12 +52,22 @@ def fetch_comments_for_child(child: Child):
                         
                         # Send email alert if toxic comment detected
                         if sentiment == "toxic":
-                            from .email_service import send_toxic_comment_alert
-                            send_toxic_comment_alert(new_comment, child, child.parent)
+                            send_toxic_comment_alert_if_needed(new_comment)
+
+        pending_alerts_sent = 0
+        pending_toxic_comments = Comment.objects.filter(
+            child=child,
+            sentiment="toxic",
+            email_alert_sent=False,
+        ).select_related("child", "child__parent")
+        for toxic_comment in pending_toxic_comments:
+            if send_toxic_comment_alert_if_needed(toxic_comment):
+                pending_alerts_sent += 1
 
         return {
             "success": True, 
             "new_comments": new_comments_count,
+            "alerts_sent": pending_alerts_sent,
             "total_comments_processed": total_comments_processed,
             "message": f"Processed {total_comments_processed} comments, added {new_comments_count} new ones"
         }

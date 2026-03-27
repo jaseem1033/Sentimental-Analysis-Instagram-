@@ -154,6 +154,7 @@ from django.contrib.auth.models import User
 from .models import Comment, Child, InstagramChild
 from .serializers import ParentSignupSerializer, ChildSerializer
 from .utils import classify_comment
+from .email_service import send_toxic_comment_alert_if_needed
 
 
 class ParentSignupView(generics.CreateAPIView):
@@ -259,17 +260,26 @@ def update_comments_classification(request):
     """
     Reclassify all comments using latest sentiment analysis.
     """
-    comments = Comment.objects.all()
+    comments = Comment.objects.filter(child__parent=request.user)
     updated_count = 0
+    alerts_sent = 0
 
     for comment in comments:
         sentiment = classify_comment(comment.text)
         if comment.sentiment != sentiment:
             comment.sentiment = sentiment
-            comment.save()
+            if sentiment != "toxic":
+                comment.email_alert_sent = False
+            comment.save(update_fields=["sentiment", "email_alert_sent"])
             updated_count += 1
 
-    return Response({"message": f"Updated sentiment for {updated_count} comments"})
+        if comment.sentiment == "toxic" and send_toxic_comment_alert_if_needed(comment):
+            alerts_sent += 1
+
+    return Response({
+        "message": f"Updated sentiment for {updated_count} comments",
+        "alerts_sent": alerts_sent,
+    })
 
 
 @api_view(['GET'])
@@ -278,7 +288,14 @@ def get_toxic_comments(request):
     """
     Get all comments with sentiment='toxic'.
     """
-    toxic_comments = Comment.objects.filter(sentiment='toxic')
+    toxic_comments = Comment.objects.filter(
+        sentiment='toxic',
+        child__parent=request.user,
+    ).select_related("child", "child__parent")
+
+    for comment in toxic_comments:
+        send_toxic_comment_alert_if_needed(comment)
+
     data = [{
         "comment_id": c.comment_id,
         "post_id": c.post_id,
